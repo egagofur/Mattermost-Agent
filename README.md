@@ -682,6 +682,56 @@ npm run build
 
 ---
 
+## 🌐 Multi-Host `SKILL.md` & Universal MCP/CLI Sync
+
+Install the canonical [`SKILL.md`](skills/mattermost-agent/SKILL.md) and register the `mattermost` MCP server across all detected AI coding hosts (**Antigravity / Gemini**, **Claude Code**, **OpenAI Codex**, **Cursor**, **OpenCode**, **Windsurf**, and `~/.agents/skills`) in one command:
+
+```bash
+npm run build
+mattermost host sync
+mattermost host doctor
+```
+
+The MCP server also exposes `mattermost://skill` as an MCP Resource so any MCP-capable host can load the skill instructions directly.
+
+---
+
+## 👤 Multi-Account Profiles & Interactive TUI
+
+Manage separate workspaces (e.g. `work`, `community`) with isolated browser sessions in `~/.mattermost/profiles/<name>/`:
+
+```bash
+mattermost profile add work --url https://mattermost.work.com --provider playwright
+mattermost profile add community --url https://community.mattermost.com --token <PAT>
+mattermost profile list
+mattermost profile use work
+mattermost send --profile community general "Hi all"
+```
+
+Launch the interactive Terminal UI dashboard:
+
+```bash
+mattermost tui
+# or: npm run tui
+```
+
+Send messages or replies with file/image attachments:
+
+```bash
+mattermost send engineering "Test report attached:" --file ./report.pdf --file ./screenshot.png --from "AI Agent"
+```
+
+---
+
+## 📚 Community CI/CD & Automation Recipes
+
+- [GitLab CI/CD](docs/recipes/gitlab-ci.md) — Merge Request & release notifications
+- [GitHub Actions](docs/recipes/github-actions.md) — Deployment alerts on workflow completion
+- [Docker & Docker Compose](docs/recipes/docker.md) — Containerized Cron Scheduler daemon
+- [Git Hooks](docs/recipes/git-hooks.md) — Automated `post-commit` / `post-push` team updates
+
+---
+
 ## 🤝 Contributing
 
 Contributions, issues, and feature requests are welcome! Feel free to check the [issues page](https://github.com/egagofur/Mattermost-Agent/issues).

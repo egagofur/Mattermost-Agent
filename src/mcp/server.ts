@@ -1,12 +1,17 @@
+import * as fs from 'fs';
+import * as path from 'path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
   CallToolRequestSchema,
+  ListResourcesRequestSchema,
   ListToolsRequestSchema,
+  ReadResourceRequestSchema,
   Tool,
 } from '@modelcontextprotocol/sdk/types.js';
 import { MattermostAutomationService } from '../application/mattermost/services/automation-service';
 import { loadConfig } from '../config/env';
+import { getPackageRoot } from '../config/paths';
 import {
   ChannelConfigLoader,
   NormalizedChannelMapping,
@@ -19,14 +24,52 @@ export function createMattermostMcpServer(service?: MattermostAutomationService)
   const server = new Server(
     {
       name: 'mattermost-agent',
-      version: '1.0.0',
+      version: '1.3.0',
     },
     {
       capabilities: {
         tools: {},
+        resources: {},
       },
+      instructions:
+        'Mattermost personal-account MCP server. Always pass from: "AI Agent" on writes, never use # markdown headings in Mattermost posts (use **Bold** instead), and always preview writes (approved omitted/false) before calling with approved: true. Read resource mattermost://skill for the full SKILL.md guide.',
     }
   );
+
+  const SKILL_URI = 'mattermost://skill';
+  const loadSkillContent = (): string => {
+    const skillPath = path.join(getPackageRoot(), 'skills', 'mattermost-agent', 'SKILL.md');
+    if (fs.existsSync(skillPath)) {
+      return fs.readFileSync(skillPath, 'utf-8');
+    }
+    return '# Mattermost Agent Skill\nRead mattermost_* tool schemas for usage.';
+  };
+
+  server.setRequestHandler(ListResourcesRequestSchema, async () => ({
+    resources: [
+      {
+        uri: SKILL_URI,
+        name: 'mattermost-agent SKILL.md',
+        description: 'Canonical AI agent instructions for using Mattermost via MCP and CLI.',
+        mimeType: 'text/markdown',
+      },
+    ],
+  }));
+
+  server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
+    if (request.params.uri !== SKILL_URI) {
+      throw new Error(`Unknown resource: ${request.params.uri}`);
+    }
+    return {
+      contents: [
+        {
+          uri: SKILL_URI,
+          mimeType: 'text/markdown',
+          text: loadSkillContent(),
+        },
+      ],
+    };
+  });
 
   const TOOLS: Tool[] = [
     {
@@ -94,6 +137,11 @@ export function createMattermostMcpServer(service?: MattermostAutomationService)
             type: 'string',
             description: 'Optional Root Post ID if replying to a thread.',
           },
+          files: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Optional local file paths to upload and attach to the message.',
+          },
           approved: {
             type: 'boolean',
             description: 'Must be set to true to actually execute this write action. If false or omitted, the server returns a safety draft preview without sending.',
@@ -119,6 +167,11 @@ export function createMattermostMcpServer(service?: MattermostAutomationService)
           rootId: {
             type: 'string',
             description: 'Target thread identifier: shortcut (e.g. ":1", ":latest", ":2"), post permalink URL, or 26-char post ID.',
+          },
+          files: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Optional local file paths to upload and attach to the reply.',
           },
           find: {
             type: 'string',
@@ -519,6 +572,7 @@ export function createMattermostMcpServer(service?: MattermostAutomationService)
           const message = String(args.message);
           const from = typeof args.from === 'string' ? args.from : undefined;
           const rootId = typeof args.rootId === 'string' ? args.rootId : undefined;
+          const files = Array.isArray(args.files) ? args.files.map(String) : undefined;
 
           if (args.approved !== true) {
             return {
@@ -535,6 +589,7 @@ export function createMattermostMcpServer(service?: MattermostAutomationService)
                         message,
                         from,
                         rootId,
+                        files,
                       },
                       warning:
                         "Action was NOT executed because 'approved: true' was not provided. Review this preview and call again with 'approved: true' to confirm execution.",
@@ -552,6 +607,7 @@ export function createMattermostMcpServer(service?: MattermostAutomationService)
             message,
             from,
             rootId,
+            files,
           });
 
           return {
@@ -565,6 +621,7 @@ export function createMattermostMcpServer(service?: MattermostAutomationService)
                     channelId: result.channelId,
                     userId: result.userId,
                     rootId: result.rootId,
+                    fileIds: result.fileIds,
                     createdAt: result.createdAt.toISOString(),
                   },
                   null,
@@ -579,6 +636,7 @@ export function createMattermostMcpServer(service?: MattermostAutomationService)
           const channel = String(args.channel);
           const message = String(args.message);
           const from = typeof args.from === 'string' ? args.from : undefined;
+          const files = Array.isArray(args.files) ? args.files.map(String) : undefined;
           let rootId = typeof args.rootId === 'string' ? args.rootId : undefined;
 
           if (!rootId && typeof args.find === 'string') {
@@ -605,6 +663,7 @@ export function createMattermostMcpServer(service?: MattermostAutomationService)
                         find: args.find,
                         message,
                         from,
+                        files,
                       },
                       warning:
                         "Action was NOT executed because 'approved: true' was not provided. Review this preview and call again with 'approved: true' to confirm execution.",
@@ -622,6 +681,7 @@ export function createMattermostMcpServer(service?: MattermostAutomationService)
             rootId,
             message,
             from,
+            files,
           });
 
           return {

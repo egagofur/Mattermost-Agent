@@ -299,30 +299,64 @@ export class MattermostPlaywrightProvider implements MattermostProvider {
     const user = await this.ensureAuthenticated();
     const page = await this.webClient.getPage();
 
+    const filePayloads = (input.files || []).map((filePath) => ({
+      name: path.basename(filePath),
+      base64: fs.readFileSync(filePath).toString('base64'),
+    }));
+
     // 1. Primary Strategy: In-Browser API creation (Ultra-fast, accurate, returns real post ID)
     try {
       this.logger.debug(`Playwright: Posting message to channel '${input.channelId}' via session API...`);
       const rawPost = await page.evaluate(
-        async ({ channelId, message, rootId }) => {
+        async ({ channelId, message, rootId, files }) => {
           const cookieMatch = document.cookie.match(/(?:^|;\s*)MMCSRF=([^;]*)/);
           const csrfToken = cookieMatch ? decodeURIComponent(cookieMatch[1]) : '';
 
-          const headers: Record<string, string> = {
-            'Content-Type': 'application/json',
+          const csrfHeaders: Record<string, string> = {
             'X-Requested-With': 'XMLHttpRequest',
           };
           if (csrfToken) {
-            headers['X-CSRF-Token'] = csrfToken;
+            csrfHeaders['X-CSRF-Token'] = csrfToken;
+          }
+
+          let fileIds: string[] | undefined;
+          if (files && files.length > 0) {
+            const form = new FormData();
+            form.append('channel_id', channelId);
+            for (const f of files) {
+              const binary = atob(f.base64);
+              const bytes = new Uint8Array(binary.length);
+              for (let i = 0; i < binary.length; i++) {
+                bytes[i] = binary.charCodeAt(i);
+              }
+              form.append('files', new Blob([bytes]), f.name);
+            }
+            const uploadRes = await fetch('/api/v4/files', {
+              method: 'POST',
+              credentials: 'include',
+              headers: csrfHeaders,
+              body: form,
+            });
+            if (!uploadRes.ok) {
+              const uploadErr = await uploadRes.json().catch(() => ({}));
+              throw new Error(uploadErr.message || `File upload failed HTTP ${uploadRes.status}`);
+            }
+            const uploadData = await uploadRes.json();
+            fileIds = (uploadData.file_infos || []).map((info: any) => info.id);
           }
 
           const res = await fetch('/api/v4/posts', {
             method: 'POST',
             credentials: 'include',
-            headers,
+            headers: {
+              ...csrfHeaders,
+              'Content-Type': 'application/json',
+            },
             body: JSON.stringify({
               channel_id: channelId,
               message,
               root_id: rootId || undefined,
+              file_ids: fileIds && fileIds.length > 0 ? fileIds : undefined,
             }),
           });
           if (res.ok) {
@@ -331,7 +365,7 @@ export class MattermostPlaywrightProvider implements MattermostProvider {
           const err = await res.json().catch(() => ({}));
           throw new Error(err.message || `HTTP ${res.status}`);
         },
-        { channelId: input.channelId, message: input.message, rootId: input.rootId }
+        { channelId: input.channelId, message: input.message, rootId: input.rootId, files: filePayloads }
       );
 
       if (rawPost && rawPost.id) {
@@ -341,10 +375,14 @@ export class MattermostPlaywrightProvider implements MattermostProvider {
           userId: rawPost.user_id || user.id,
           message: rawPost.message,
           rootId: rawPost.root_id || undefined,
+          fileIds: rawPost.file_ids || undefined,
           createdAt: new Date(rawPost.create_at || Date.now()),
         };
       }
     } catch (err) {
+      if (filePayloads.length > 0) {
+        throw err;
+      }
       this.logger.debug('In-browser API post failed, falling back to UI composer', { error: String(err) });
     }
 
@@ -373,6 +411,7 @@ export class MattermostPlaywrightProvider implements MattermostProvider {
       channelId: input.channelId,
       message: input.message,
       rootId: input.rootId,
+      files: input.files,
       idempotencyKey: input.idempotencyKey,
     });
   }

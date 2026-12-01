@@ -1,3 +1,4 @@
+import * as fs from 'fs';
 import * as path from 'path';
 import {
   Channel,
@@ -223,7 +224,23 @@ export class ActionExecutor {
     return this.channelResolver.resolve(action.channel, action.teamId);
   }
 
+  private validateAttachmentPaths(files?: string[]): string[] | undefined {
+    if (!files || files.length === 0) return undefined;
+    return files.map((filePath) => {
+      const resolved = path.resolve(filePath);
+      if (!fs.existsSync(resolved)) {
+        throw new MattermostValidationError(`Attachment file not found: ${filePath}`);
+      }
+      const stat = fs.statSync(resolved);
+      if (!stat.isFile()) {
+        throw new MattermostValidationError(`Attachment path is not a regular file: ${filePath}`);
+      }
+      return resolved;
+    });
+  }
+
   public async handleSendMessage(action: SendMessageAction): Promise<SendMessageResult> {
+    const validatedFiles = this.validateAttachmentPaths(action.files);
     const resolvedChannel = await this.channelResolver.resolve(action.channel, action.teamId);
 
     // If channel mapping has default_root_id and no rootId provided, apply it
@@ -237,13 +254,15 @@ export class ActionExecutor {
 
     const effectiveFrom = action.from !== undefined ? action.from : this.defaultFrom;
     const formattedMessage = formatMessageWithAttribution(action.message, effectiveFrom);
+    const filesKey = validatedFiles ? `:${validatedFiles.join(',')}` : '';
 
-    const idempotencyKey = action.idempotencyKey || `send:${resolvedChannel.id}:${targetRootId || 'root'}:${formattedMessage}`;
+    const idempotencyKey = action.idempotencyKey || `send:${resolvedChannel.id}:${targetRootId || 'root'}:${formattedMessage}${filesKey}`;
 
     return this.idempotencyManager.execute(idempotencyKey, async () => {
       this.logger.event('mattermost.message.send', {
         channelId: resolvedChannel.id,
         hasRootId: Boolean(targetRootId),
+        fileCount: validatedFiles?.length || 0,
         from: effectiveFrom,
       });
 
@@ -251,6 +270,7 @@ export class ActionExecutor {
         channelId: resolvedChannel.id,
         message: formattedMessage,
         rootId: targetRootId,
+        files: validatedFiles,
         idempotencyKey,
       });
 
@@ -267,6 +287,7 @@ export class ActionExecutor {
   }
 
   public async handleReplyToMessage(action: ReplyToMessageAction): Promise<SendMessageResult> {
+    const validatedFiles = this.validateAttachmentPaths(action.files);
     const resolvedChannel = await this.channelResolver.resolve(action.channel, action.teamId);
 
     const mapping = this.channelResolver.getConfigLoader().getMapping(action.channel);
@@ -278,13 +299,15 @@ export class ActionExecutor {
 
     const effectiveFrom = action.from !== undefined ? action.from : this.defaultFrom;
     const formattedMessage = formatMessageWithAttribution(action.message, effectiveFrom);
+    const filesKey = validatedFiles ? `:${validatedFiles.join(',')}` : '';
 
-    const idempotencyKey = action.idempotencyKey || `reply:${resolvedChannel.id}:${resolvedRootId}:${formattedMessage}`;
+    const idempotencyKey = action.idempotencyKey || `reply:${resolvedChannel.id}:${resolvedRootId}:${formattedMessage}${filesKey}`;
 
     return this.idempotencyManager.execute(idempotencyKey, async () => {
       this.logger.event('mattermost.message.send', {
         channelId: resolvedChannel.id,
         rootId: resolvedRootId,
+        fileCount: validatedFiles?.length || 0,
         from: effectiveFrom,
       });
 
@@ -292,6 +315,7 @@ export class ActionExecutor {
         channelId: resolvedChannel.id,
         rootId: resolvedRootId,
         message: formattedMessage,
+        files: validatedFiles,
         idempotencyKey,
       });
 

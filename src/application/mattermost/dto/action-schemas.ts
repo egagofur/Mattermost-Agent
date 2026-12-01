@@ -6,6 +6,7 @@ export const SendMessageActionSchema = z.object({
   message: z.string().min(1, 'Message cannot be empty.'),
   from: z.string().optional(),
   rootId: z.string().optional(),
+  files: z.array(z.string().min(1)).optional(),
   teamId: z.string().optional(),
   idempotencyKey: z.string().optional(),
 });
@@ -16,6 +17,7 @@ export const ReplyToMessageActionSchema = z.object({
   rootId: z.string().min(1, 'Root ID is required to reply to a thread.'),
   message: z.string().min(1, 'Message cannot be empty.'),
   from: z.string().optional(),
+  files: z.array(z.string().min(1)).optional(),
   teamId: z.string().optional(),
   idempotencyKey: z.string().optional(),
 });

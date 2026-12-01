@@ -3,6 +3,7 @@ import * as path from 'path';
 import * as dotenv from 'dotenv';
 import { z } from 'zod';
 import { getPackageRoot, resolveAppPath } from './paths';
+import { ProfileManager } from '../infrastructure/mattermost/services/profile-manager';
 
 // Load .env if present (checking cwd, package root, and ~/.mattermost/.env)
 dotenv.config();
@@ -87,6 +88,19 @@ export type MattermostConfig = z.infer<typeof ConfigSchema>;
  * Loads and validates configuration from environment variables or custom overrides.
  */
 export function loadConfig(overrides?: Partial<Record<string, string | boolean | undefined>>): MattermostConfig {
+  const explicitProfile =
+    (typeof overrides?.MATTERMOST_PROFILE === 'string' ? overrides.MATTERMOST_PROFILE : undefined) ||
+    process.env.MATTERMOST_PROFILE;
+
+  const profileManager = new ProfileManager();
+  const cleanProfileEnv = Object.fromEntries(
+    Object.entries(profileManager.resolveProfileEnv(explicitProfile)).filter(([, v]) => v !== undefined)
+  );
+
+  const cleanOverrides = Object.fromEntries(
+    Object.entries(overrides || {}).filter(([, v]) => v !== undefined)
+  );
+
   const rawEnv = {
     MATTERMOST_URL: process.env.MATTERMOST_URL,
     MATTERMOST_PROVIDER: process.env.MATTERMOST_PROVIDER,
@@ -101,7 +115,8 @@ export function loadConfig(overrides?: Partial<Record<string, string | boolean |
     MATTERMOST_BROWSER_PROFILE_DIR: process.env.MATTERMOST_BROWSER_PROFILE_DIR,
     MATTERMOST_HEADLESS: process.env.MATTERMOST_HEADLESS,
     LOG_LEVEL: process.env.LOG_LEVEL,
-    ...overrides,
+    ...cleanProfileEnv,
+    ...cleanOverrides,
   };
 
   const parsed = ConfigSchema.safeParse(rawEnv);

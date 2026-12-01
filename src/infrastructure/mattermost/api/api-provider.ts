@@ -151,26 +151,34 @@ export class MattermostApiProvider implements MattermostProvider {
 
   public async sendMessage(input: SendMessageInput): Promise<SendMessageResult> {
     this.logger.debug(`Sending message to channel '${input.channelId}'...`);
-    const rawPost = await this.client.createPost(input.channelId, input.message, input.rootId);
+    const fileIds = input.files?.length
+      ? await this.client.uploadFiles(input.channelId, input.files)
+      : undefined;
+    const rawPost = await this.client.createPost(input.channelId, input.message, input.rootId, fileIds);
     return {
       id: rawPost.id,
       channelId: rawPost.channel_id,
       userId: rawPost.user_id,
       message: rawPost.message,
       rootId: rawPost.root_id || undefined,
+      fileIds: rawPost.file_ids || fileIds,
       createdAt: new Date(rawPost.create_at),
     };
   }
 
   public async replyToMessage(input: ReplyToMessageInput): Promise<SendMessageResult> {
     this.logger.debug(`Replying to thread '${input.rootId}' in channel '${input.channelId}'...`);
-    const rawPost = await this.client.createPost(input.channelId, input.message, input.rootId);
+    const fileIds = input.files?.length
+      ? await this.client.uploadFiles(input.channelId, input.files)
+      : undefined;
+    const rawPost = await this.client.createPost(input.channelId, input.message, input.rootId, fileIds);
     return {
       id: rawPost.id,
       channelId: rawPost.channel_id,
       userId: rawPost.user_id,
       message: rawPost.message,
       rootId: rawPost.root_id || undefined,
+      fileIds: rawPost.file_ids || fileIds,
       createdAt: new Date(rawPost.create_at),
     };
   }

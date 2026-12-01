@@ -33,6 +33,7 @@
     "channels": "tsx src/cli/index.ts channels",
     "whoami": "tsx src/cli/index.ts whoami",
     "sync": "tsx src/cli/index.ts sync",
+    "tui": "tsx src/cli/index.ts tui",
     "start": "tsx src/index.ts",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -58,6 +59,7 @@
   "author": "Ega Gofur <egagofurtriwahana@gmail.com>",
   "license": "MIT",
   "dependencies": {
+    "@clack/prompts": "^1.9.0",
     "@modelcontextprotocol/sdk": "^1.30.0",
     "commander": "^13.1.0",
     "croner": "^10.0.1",

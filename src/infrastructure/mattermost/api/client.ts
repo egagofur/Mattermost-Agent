@@ -1,3 +1,5 @@
+import * as fs from 'fs';
+import * as path from 'path';
 import {
   MattermostAuthenticationError,
   MattermostAuthorizationError,
@@ -276,13 +278,51 @@ export class MattermostApiClient {
     return this.request<MattermostRawChannel[]>(`/api/v4/teams/${encodeURIComponent(teamId)}/channels?page=${page}&per_page=${perPage}`);
   }
 
-  public async createPost(channelId: string, message: string, rootId?: string): Promise<MattermostRawPost> {
+  public async uploadFiles(channelId: string, filePaths: string[]): Promise<string[]> {
+    if (!filePaths.length) return [];
+
+    const form = new FormData();
+    form.append('channel_id', channelId);
+
+    for (const filePath of filePaths) {
+      const buffer = fs.readFileSync(filePath);
+      const blob = new Blob([buffer]);
+      form.append('files', blob, path.basename(filePath));
+    }
+
+    const res = await fetch(`${this.baseUrl}/api/v4/files`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${this.token}`,
+      },
+      body: form,
+    });
+
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({} as Record<string, any>));
+      throw new MattermostError(
+        errBody.message || `File upload failed with HTTP ${res.status}`,
+        { code: 'UPLOAD_FAILED', details: { status: res.status } }
+      );
+    }
+
+    const data = (await res.json()) as { file_infos?: Array<{ id: string }> };
+    return (data.file_infos || []).map((f) => f.id);
+  }
+
+  public async createPost(
+    channelId: string,
+    message: string,
+    rootId?: string,
+    fileIds?: string[]
+  ): Promise<MattermostRawPost> {
     return this.request<MattermostRawPost>('/api/v4/posts', {
       method: 'POST',
       body: {
         channel_id: channelId,
         message,
         root_id: rootId || undefined,
+        file_ids: fileIds && fileIds.length > 0 ? fileIds : undefined,
       },
     });
   }

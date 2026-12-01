@@ -8,6 +8,12 @@ import { MattermostError } from '../domain/mattermost/errors';
 import { ChannelConfigLoader } from '../infrastructure/mattermost/services/channel-config-loader';
 import { ThreadService } from '../infrastructure/mattermost/services/thread-service';
 
+import {
+  HostId,
+  HostSyncService,
+} from '../infrastructure/mattermost/services/host-sync-service';
+import { ProfileManager } from '../infrastructure/mattermost/services/profile-manager';
+
 const program = new Command();
 
 program
@@ -20,10 +26,12 @@ program
   .option('-p, --provider <provider>', 'Provider override ("api" | "playwright")')
   .option('--team-id <teamId>', 'Team ID override')
   .option('--channels-config <path>', 'Custom channels YAML config path')
-  .option('--env <environment>', 'Active environment overlay (e.g. dev, staging, prod)');
+  .option('--env <environment>', 'Active environment overlay (e.g. dev, staging, prod)')
+  .option('--profile <name>', 'Named Mattermost profile override');
 
-function getService(overrides: Partial<MattermostConfig> = {}): MattermostAutomationService {
+function getService(overrides: Partial<MattermostConfig> & { MATTERMOST_PROFILE?: string } = {}): MattermostAutomationService {
   const globalOpts = program.opts();
+  if (globalOpts.profile) overrides.MATTERMOST_PROFILE = globalOpts.profile;
   if (globalOpts.url) overrides.MATTERMOST_URL = globalOpts.url;
   if (globalOpts.token) overrides.MATTERMOST_TOKEN = globalOpts.token;
   if (globalOpts.provider) overrides.MATTERMOST_PROVIDER = globalOpts.provider;
@@ -126,6 +134,7 @@ program
   .option('--from <sender>', 'Sender attribution label (e.g. "AI" -> "_~ from AI_")')
   .option('--no-from', 'Suppress sender attribution footer')
   .option('-r, --root-id <rootId>', 'Root ID to reply inside a thread')
+  .option('-F, --file <path>', 'Attach file or image (repeatable)', (val: string, prev: string[]) => [...prev, val], [] as string[])
   .option('--team <teamId>', 'Team ID or slug')
   .option('--idempotency-key <key>', 'Custom idempotency key to avoid duplicate sends')
   .action(async (posChannel, posMessage, opts) => {
@@ -147,6 +156,7 @@ program
         message: targetMessage,
         from: fromLabel,
         rootId: opts.rootId,
+        files: opts.file?.length ? opts.file : undefined,
         teamId: opts.team,
         idempotencyKey: opts.idempotencyKey,
       });
@@ -180,6 +190,7 @@ program
   .option('--no-from', 'Suppress sender attribution footer')
   .option('--last', 'Reply to the last message sent in this session')
   .option('-m, --message <message>', 'Message body to send')
+  .option('-F, --file <path>', 'Attach file or image (repeatable)', (val: string, prev: string[]) => [...prev, val], [] as string[])
   .option('--team <teamId>', 'Team ID or slug')
   .option('--idempotency-key <key>', 'Custom idempotency key')
   .action(async (posChannel, posRootId, posMessage, opts) => {
@@ -249,6 +260,7 @@ program
         rootId: targetRootId,
         message: targetMessage,
         from: fromLabel,
+        files: opts.file?.length ? opts.file : undefined,
         teamId: opts.team,
         idempotencyKey: opts.idempotencyKey,
       });
@@ -1062,6 +1074,22 @@ cronCmd
     }
   });
 
+// interactive TUI command
+program
+  .command('tui')
+  .description('Launch interactive Terminal UI (TUI) dashboard for browsing channels, threads, and replying')
+  .action(async () => {
+    const service = getService();
+    try {
+      const { runMattermostTui } = await import('./tui');
+      await runMattermostTui(service, process.env.MATTERMOST_DEFAULT_FROM || 'AI Agent');
+    } catch (err) {
+      handleError(err);
+    } finally {
+      await service.close();
+    }
+  });
+
 // ui / server / web dashboard command
 program
   .command('ui')
@@ -1092,6 +1120,197 @@ program
 
       process.on('SIGINT', shutdown);
       process.on('SIGTERM', shutdown);
+    } catch (err) {
+      handleError(err);
+    }
+  });
+
+// profile management commands
+const profileCmd = program
+  .command('profile')
+  .description('Manage multiple Mattermost workspace profiles (~/.mattermost/profiles)');
+
+profileCmd
+  .command('add <name>')
+  .description('Create or update a Mattermost workspace profile')
+  .requiredOption('-u, --url <url>', 'Mattermost server URL')
+  .option('-p, --provider <provider>', 'Provider ("playwright" | "api")')
+  .option('-t, --token <token>', 'Personal Access Token (for API provider)')
+  .option('--team-id <teamId>', 'Default Team ID')
+  .option('--team-name <teamName>', 'Default Team slug')
+  .option('--from <label>', 'Default sender attribution label')
+  .option('--use', 'Set this profile as active immediately', false)
+  .action((name, opts) => {
+    try {
+      const pm = new ProfileManager();
+      const created = pm.addProfile({
+        name,
+        url: opts.url,
+        provider: opts.provider,
+        token: opts.token,
+        teamId: opts.teamId,
+        teamName: opts.teamName,
+        defaultFrom: opts.from,
+        setActive: Boolean(opts.use),
+      });
+      if (program.opts().json) {
+        handleOutput({ ...created, token: created.token ? '[REDACTED]' : undefined }, true);
+      } else {
+        console.log(`\n✅ Profile '${created.name}' saved (${created.provider} -> ${created.url})`);
+        console.log(`   Browser session dir: ${created.browserProfileDir}\n`);
+      }
+    } catch (err) {
+      handleError(err);
+    }
+  });
+
+profileCmd
+  .command('list')
+  .description('List all configured Mattermost profiles')
+  .action(() => {
+    try {
+      const pm = new ProfileManager();
+      const { profiles, activeProfile } = pm.listProfiles();
+      if (program.opts().json) {
+        handleOutput(
+          {
+            activeProfile,
+            profiles: profiles.map((p) => ({ ...p, token: p.token ? '[REDACTED]' : undefined })),
+          },
+          true
+        );
+        return;
+      }
+      if (profiles.length === 0) {
+        console.log('\nNo profiles configured. Add one with: mattermost profile add work --url https://mattermost.work.com\n');
+        return;
+      }
+      console.log('\n👤 Configured Mattermost Profiles:\n');
+      for (const p of profiles) {
+        const activeMark = p.name === activeProfile ? '✅ (active)' : '  ';
+        console.log(`  ${activeMark} ${p.name.padEnd(16)} [${p.provider}] ${p.url}`);
+      }
+      console.log('');
+    } catch (err) {
+      handleError(err);
+    }
+  });
+
+profileCmd
+  .command('use <name>')
+  .description('Switch the active Mattermost profile')
+  .action((name) => {
+    try {
+      const pm = new ProfileManager();
+      const profile = pm.useProfile(name);
+      console.log(`\n✅ Active profile switched to '${profile.name}' (${profile.url})\n`);
+    } catch (err) {
+      handleError(err);
+    }
+  });
+
+profileCmd
+  .command('remove <name>')
+  .description('Remove a Mattermost profile and its isolated session directory')
+  .action((name) => {
+    try {
+      const pm = new ProfileManager();
+      const removed = pm.removeProfile(name);
+      if (removed) {
+        console.log(`\n🗑️  Removed profile '${name}'.\n`);
+      } else {
+        console.error(`\n❌ Profile '${name}' not found.\n`);
+        process.exit(1);
+      }
+    } catch (err) {
+      handleError(err);
+    }
+  });
+
+// host sync & doctor commands
+const hostCmd = program
+  .command('host')
+  .description('Manage SKILL.md and MCP server registration across AI hosts (Antigravity, Claude, Codex, Cursor, OpenCode, Windsurf)');
+
+hostCmd
+  .command('sync')
+  .description('Install/sync SKILL.md and register mattermost MCP server across all detected AI hosts')
+  .option('--all', 'Create config/skill entries even for hosts not currently detected')
+  .option('--dry-run', 'Preview changes without writing files')
+  .option('--hosts <list>', 'Comma-separated host IDs (agents,gemini,claude,codex,cursor,opencode,windsurf)')
+  .action((opts) => {
+    try {
+      const syncService = new HostSyncService();
+      const hosts = opts.hosts
+        ? (String(opts.hosts).split(',').map((h) => h.trim()).filter(Boolean) as HostId[])
+        : undefined;
+      const results = syncService.sync({
+        forceAll: Boolean(opts.all),
+        dryRun: Boolean(opts.dryRun),
+        hosts,
+      });
+
+      console.log(opts.dryRun ? '\n🔍 Dry-run host sync preview:\n' : '\n🔄 Synced mattermost-agent across AI hosts:\n');
+      for (const item of results) {
+        if (item.skippedReason) {
+          console.log(`  ⚪ ${item.label}: skipped (${item.skippedReason})`);
+          continue;
+        }
+        const skillNote = item.skillsSynced.length > 0 ? `${item.skillsSynced.length} skill(s) updated` : 'skill up-to-date';
+        const mcpNote = item.mcpUpdated ? `MCP updated (${item.mcpUpdated})` : 'MCP up-to-date';
+        console.log(`  ✅ ${item.label}: ${skillNote}, ${mcpNote}`);
+        if (item.backupCreated) {
+          console.log(`     Backup: ${item.backupCreated}`);
+        }
+      }
+      console.log('');
+    } catch (err) {
+      handleError(err);
+    }
+  });
+
+hostCmd
+  .command('status')
+  .description('Show SKILL.md and MCP registration status across AI hosts')
+  .action(() => {
+    try {
+      const syncService = new HostSyncService();
+      const statuses = syncService.getStatus();
+      console.log('\n📋 AI Host Integration Status:\n');
+      for (const s of statuses) {
+        const detectBadge = s.detected ? 'detected' : 'not found';
+        const skillBadge = s.skillInstalled ? '✅ SKILL.md' : '❌ SKILL.md';
+        const mcpBadge = s.mcpConfigPath ? (s.mcpConfigured ? '✅ MCP' : '❌ MCP') : '—';
+        console.log(`  ${s.label} (${detectBadge}): ${skillBadge} | ${mcpBadge}`);
+      }
+      console.log('');
+    } catch (err) {
+      handleError(err);
+    }
+  });
+
+hostCmd
+  .command('doctor')
+  .description('Verify build artifacts, SKILL.md, MCP server, and host registrations')
+  .action(async () => {
+    try {
+      const fs = await import('fs');
+      const syncService = new HostSyncService();
+      const skillPath = syncService.getSkillSourcePath();
+      const mcpEntry = syncService.getMcpEntryPath();
+
+      console.log('\n🩺 Mattermost-Agent Host Doctor:\n');
+      console.log(`  Canonical SKILL.md : ${fs.existsSync(skillPath) ? '✅' : '❌'} ${skillPath}`);
+      console.log(`  MCP Entry (dist)   : ${fs.existsSync(mcpEntry) ? '✅' : '❌'} ${mcpEntry}`);
+
+      const statuses = syncService.getStatus();
+      for (const s of statuses) {
+        if (!s.detected) continue;
+        const skillOk = s.skillInstalled ? '✅' : '❌';
+        const mcpOk = s.mcpConfigPath ? (s.mcpConfigured ? '✅' : '❌') : '—';
+        console.log(`  Host ${s.host.padEnd(10)}    : SKILL ${skillOk} | MCP ${mcpOk}`);
+      }
+      console.log('');
     } catch (err) {
       handleError(err);
     }

@@ -65,6 +65,7 @@ export interface SendMessageInput {
   message: string;
   from?: string;
   rootId?: string;
+  files?: string[];
   idempotencyKey?: string;
 }
 
@@ -74,6 +75,7 @@ export interface SendMessageResult {
   userId: string;
   message: string;
   rootId?: string;
+  fileIds?: string[];
   createdAt: Date;
 }
 
@@ -82,6 +84,7 @@ export interface ReplyToMessageInput {
   rootId: string;
   message: string;
   from?: string;
+  files?: string[];
   idempotencyKey?: string;
 }
 

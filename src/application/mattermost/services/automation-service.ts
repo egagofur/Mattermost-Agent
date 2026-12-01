@@ -126,6 +126,7 @@ export class MattermostAutomationService {
     message: string;
     from?: string;
     rootId?: string;
+    files?: string[];
     teamId?: string;
     idempotencyKey?: string;
   }): Promise<SendMessageResult> {
@@ -135,6 +136,7 @@ export class MattermostAutomationService {
       message: params.message,
       from: params.from,
       rootId: params.rootId,
+      files: params.files,
       teamId: params.teamId,
       idempotencyKey: params.idempotencyKey,
     });
@@ -148,6 +150,7 @@ export class MattermostAutomationService {
     rootId: string;
     message: string;
     from?: string;
+    files?: string[];
     teamId?: string;
     idempotencyKey?: string;
   }): Promise<SendMessageResult> {
@@ -157,6 +160,7 @@ export class MattermostAutomationService {
       rootId: params.rootId,
       message: params.message,
       from: params.from,
+      files: params.files,
       teamId: params.teamId,
       idempotencyKey: params.idempotencyKey,
     });
